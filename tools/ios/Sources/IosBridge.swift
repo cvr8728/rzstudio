@@ -312,25 +312,68 @@ private final class RustudioIosBridge: NSObject {
         return pendingOpenPaths.removeFirst()
     }
 
+    /// Copies provider-backed document URLs into the app sandbox before Rust opens them.
+    /// A readable URL check alone is insufficient for iCloud/Files security-scoped URLs.
     func retainScopedURL(_ url: URL) -> String {
-        _ = url.startAccessingSecurityScopedResource()
-        lock.lock()
-        activeScopedURLs.append(url)
-        lock.unlock()
-        if FileManager.default.isReadableFile(atPath: url.path) {
+        let didStartAccess = url.startAccessingSecurityScopedResource()
+
+        // Folder selection is used by project sync; keep its security scope alive.
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+            if didStartAccess {
+                lock.lock()
+                activeScopedURLs.append(url)
+                lock.unlock()
+            }
             return url.path
         }
-        // Fallback: copy into Documents/Imported so Rust can open it cleanly.
-        if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-            let imported = docs.appendingPathComponent("Imported", isDirectory: true)
-            try? FileManager.default.createDirectory(at: imported, withIntermediateDirectories: true)
-            let dest = imported.appendingPathComponent(url.lastPathComponent)
-            try? FileManager.default.removeItem(at: dest)
-            if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
-                return dest.path
+
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            if didStartAccess {
+                lock.lock()
+                activeScopedURLs.append(url)
+                lock.unlock()
             }
+            return url.path
         }
-        return url.path
+
+        let imported = docs.appendingPathComponent("Imported", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: imported, withIntermediateDirectories: true)
+            // Avoid replacing an earlier import when two files share a name.
+            let stem = url.deletingPathExtension().lastPathComponent
+            let ext = url.pathExtension
+            let uniqueName = ext.isEmpty
+                ? "\(stem)-\(UUID().uuidString)"
+                : "\(stem)-\(UUID().uuidString).\(ext)"
+            let destination = imported.appendingPathComponent(uniqueName)
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            var coordinationError: NSError?
+            var copyError: Error?
+            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { coordinatedURL in
+                do {
+                    try FileManager.default.copyItem(at: coordinatedURL, to: destination)
+                } catch {
+                    copyError = error
+                }
+            }
+            if let error = coordinationError ?? (copyError as NSError?) {
+                throw error
+            }
+            if didStartAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+            return destination.path
+        } catch {
+            // If copying is impossible, keep the provider grant alive for the
+            // caller's direct access instead of returning a path that has expired.
+            if didStartAccess {
+                lock.lock()
+                activeScopedURLs.append(url)
+                lock.unlock()
+            }
+            return url.path
+        }
     }
 
     func showKeyboard() {

@@ -958,21 +958,34 @@ impl Editor {
                                         AssistantProvider::Gemini => "AIza…",
                                         AssistantProvider::Roblox => "",
                                     };
-                                    if ui
-                                        .add_sized(
-                                            Vec2::new(inner_w, 26.0),
-                                            egui::TextEdit::singleline(key_ref)
-                                                .password(true)
-                                                .hint_text(hint),
-                                        )
-                                        .changed()
-                                    {
-                                        changed = true;
-                                        if self.assistant.byok.provider == AssistantProvider::Roblox
-                                            && self.game.account.active_id().is_none()
+                                    ui.horizontal(|ui| {
+                                        let key_width = (inner_w - 54.0).max(80.0);
+                                        if ui
+                                            .add_sized(
+                                                Vec2::new(key_width, 26.0),
+                                                egui::TextEdit::singleline(key_ref)
+                                                    .password(true)
+                                                    .hint_text(hint),
+                                            )
+                                            .changed()
                                         {
-                                            switched_prov = Some(prov);
+                                            changed = true;
                                         }
+                                        if ui.small_button("Paste").clicked() {
+                                            if let Some(clipboard) = crate::android_bridge::clipboard_get() {
+                                                let pasted = clipboard.trim().to_string();
+                                                if !pasted.is_empty() {
+                                                    *key_ref = pasted;
+                                                    changed = true;
+                                                }
+                                            }
+                                        }
+                                    });
+                                    if changed
+                                        && self.assistant.byok.provider == AssistantProvider::Roblox
+                                        && self.game.account.active_id().is_none()
+                                    {
+                                        switched_prov = Some(prov);
                                     }
 
                                     if prov == AssistantProvider::OpenAI {

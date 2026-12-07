@@ -958,6 +958,7 @@ impl Editor {
                                         AssistantProvider::Gemini => "AIza…",
                                         AssistantProvider::Roblox => "",
                                     };
+                                    let mut key_changed = false;
                                     ui.horizontal(|ui| {
                                         let key_width = (inner_w - 54.0).max(80.0);
                                         if ui
@@ -969,23 +970,25 @@ impl Editor {
                                             )
                                             .changed()
                                         {
-                                            changed = true;
+                                            key_changed = true;
                                         }
                                         if ui.small_button("Paste").clicked() {
                                             if let Some(clipboard) = crate::android_bridge::clipboard_get() {
                                                 let pasted = clipboard.trim().to_string();
                                                 if !pasted.is_empty() {
                                                     *key_ref = pasted;
-                                                    changed = true;
+                                                    key_changed = true;
                                                 }
                                             }
                                         }
                                     });
-                                    if changed
-                                        && self.assistant.byok.provider == AssistantProvider::Roblox
-                                        && self.game.account.active_id().is_none()
-                                    {
-                                        switched_prov = Some(prov);
+                                    if key_changed {
+                                        changed = true;
+                                        if self.assistant.byok.provider == AssistantProvider::Roblox
+                                            && self.game.account.active_id().is_none()
+                                        {
+                                            switched_prov = Some(prov);
+                                        }
                                     }
 
                                     if prov == AssistantProvider::OpenAI {

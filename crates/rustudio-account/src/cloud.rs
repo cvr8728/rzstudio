@@ -1421,6 +1421,10 @@ pub(crate) fn upload_place(
     let error = |detail: String| {
         if cookie.appears_in(&detail) || session.cookie().appears_in(&detail) {
             Error::new("Place Publishing failed")
+        } else if detail.contains("HTTP 504:") || detail.contains("HTTP 504 ") {
+            Error::new(
+                "Roblox's gateway timed out while processing the publish. Roblox may still have accepted it; check the place's version history before retrying.",
+            )
         } else {
             let detail: String = detail.chars().take(300).collect();
             Error::new(format!("Place Publishing: {detail}"))

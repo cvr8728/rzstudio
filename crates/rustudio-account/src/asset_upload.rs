@@ -44,7 +44,7 @@ fn retryable_poll_error(message: &str) -> bool {
     .any(|needle| message.contains(needle))
 }
 
-pub(crate) fn wait_for_operation<E: std::fmt::Display>(
+pub(crate) fn wait_for_operation<E: std::fmt::Debug>(
     initial: &str,
     operations_url: &str,
     mut fetch: impl FnMut(&str) -> Result<String, E>,
@@ -108,7 +108,7 @@ pub(crate) fn wait_for_operation<E: std::fmt::Display>(
                     body = Some(response);
                     break;
                 }
-                Err(err) if retry < 4 && retryable_poll_error(&err.to_string()) => {
+                Err(err) if retry < 4 && retryable_poll_error(&format!("{err:?}")) => {
                     std::thread::sleep(Duration::from_millis(500 * (1u64 << retry)));
                 }
                 Err(err) => return Err(err),

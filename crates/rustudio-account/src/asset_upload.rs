@@ -26,7 +26,25 @@ pub(crate) fn multipart(
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
-pub(crate) fn wait_for_operation<E>(
+fn retryable_poll_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "http 408:",
+        "http 429:",
+        "http 500:",
+        "http 502:",
+        "http 503:",
+        "http 504:",
+        "timed out",
+        "timeout",
+        "connection reset",
+        "temporarily unavailable",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+pub(crate) fn wait_for_operation<E: std::fmt::Display>(
     initial: &str,
     operations_url: &str,
     mut fetch: impl FnMut(&str) -> Result<String, E>,
@@ -39,15 +57,17 @@ pub(crate) fn wait_for_operation<E>(
     let mut operation = parse(initial)?;
     let mut poll_url = None;
     let poll_delays_ms: &[u64] = &[100, 150, 200, 300, 500, 750];
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    for attempt in 0..=80 {
+    // Roblox may finish accepting a place after an edge gateway has timed out.
+    // Keep polling the same operation ID rather than replaying the upload write.
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    for attempt in 0..=200 {
         if let Some(failure) = operation.get("error").filter(|v| !v.is_null()) {
             return Err(error(format!("Upload operation failed: {failure}")));
         }
         if operation.get("done").and_then(Value::as_bool) == Some(true) {
             return Ok(operation);
         }
-        if attempt == 80 || std::time::Instant::now() >= deadline {
+        if attempt == 200 || std::time::Instant::now() >= deadline {
             break;
         }
         if poll_url.is_none() {
@@ -77,11 +97,59 @@ pub(crate) fn wait_for_operation<E>(
         }
         let delay = Duration::from_millis(*poll_delays_ms.get(attempt).unwrap_or(&1000));
         std::thread::sleep(delay);
-        operation = parse(&fetch(poll_url.as_deref().unwrap())?)?;
+
+        // Operation polling is an idempotent GET. Retry only transient gateway,
+        // rate-limit, and transport failures; 401/403 and other permanent errors
+        // must be surfaced immediately rather than disguised as a timeout.
+        let mut body = None;
+        for retry in 0..=4u32 {
+            match fetch(poll_url.as_deref().unwrap()) {
+                Ok(response) => {
+                    body = Some(response);
+                    break;
+                }
+                Err(err) if retry < 4 && retryable_poll_error(&err.to_string()) => {
+                    std::thread::sleep(Duration::from_millis(500 * (1u64 << retry)));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        operation = parse(&body.ok_or_else(|| {
+            error("Upload operation polling failed after transient retries".into())
+        })?)?;
     }
     Err(error(
-        "Upload operation did not finish within 60 seconds".into(),
+        "Upload operation did not finish within 180 seconds; check Roblox version history before retrying the publish".into(),
     ))
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::retryable_poll_error;
+
+    #[test]
+    fn retries_gateway_timeout() {
+        assert!(retryable_poll_error("Place Publishing: HTTP 504: Gateway Timeout"));
+    }
+
+    #[test]
+    fn retries_rate_limit_and_transient_server_errors() {
+        for status in [408, 429, 500, 502, 503] {
+            assert!(retryable_poll_error(&format!("HTTP {status}: transient")));
+        }
+    }
+
+    #[test]
+    fn does_not_retry_permission_errors() {
+        assert!(!retryable_poll_error("Place Publishing: HTTP 403: Not authorized"));
+        assert!(!retryable_poll_error("Place Publishing: HTTP 401: Unauthorized"));
+    }
+
+    #[test]
+    fn retries_transient_transport_errors() {
+        assert!(retryable_poll_error("request timed out"));
+        assert!(retryable_poll_error("connection reset by peer"));
+    }
 }
 
 /// Studio sends uploads above `FIntAssetsUploadUseMultiPartSizeThresholdBytes`

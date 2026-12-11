@@ -2,6 +2,9 @@ name: iOS IPA
 
 # Manual trigger only so private repo runs never burn macOS Actions minutes on normal pushes.
 on:
+  push:
+    branches:
+      - fix/ios-asset-manager-touch
   workflow_dispatch:
     inputs:
       target:

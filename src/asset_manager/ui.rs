@@ -217,8 +217,10 @@ impl AssetManager {
 
         self.draw_status_bar(ui, status_rect, visible.len());
 
-        // Allocate the whole rect so parent scroll/dock stays clean.
-        ui.allocate_rect(total_rect, Sense::hover());
+        // Advance the parent layout without registering a full-panel interaction.
+        // A hover widget created after the controls can sit above them in egui's
+        // hit-test order and swallow taps (especially noticeable on iOS touch input).
+        ui.advance_cursor_after_rect(total_rect);
 
         // Modals (Folder Create/Rename & Bulk Import).
         self.draw_folder_dialog(ui.ctx());
